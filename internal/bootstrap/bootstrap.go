@@ -58,6 +58,7 @@ func Run(ctx context.Context, options Options) (err error) {
 	group.Go(func() error { return app.workers.Run(runCtx) })
 	group.Go(func() error {
 		<-runCtx.Done()
+		//arch:allow-background 应用 context 已取消，关闭流程使用独立且有超时的 context。
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), app.timeout)
 		defer cancel()
 		if err := app.server.Shutdown(shutdownCtx); err != nil {
@@ -92,7 +93,7 @@ func newApplication(options Options) (*application, error) {
 		}
 		return nil, err
 	}
-	notes := note.NewService(note.NewRepository(stores.Primary.ORM()))
+	notes := note.NewRepository(stores.Primary.ORM())
 	readiness := append(stores.Checks(), integrations.Checks()...)
 	server := &http.Server{
 		Addr: cfg.HTTP.Addr,

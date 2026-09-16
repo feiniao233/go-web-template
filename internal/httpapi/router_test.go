@@ -27,7 +27,7 @@ func testDependencies() Dependencies {
 	logger := logrus.New()
 	logger.SetOutput(io.Discard)
 	return Dependencies{
-		Logger: logger, Notes: note.NewService(note.NewRepository(nil)),
+		Logger: logger, Notes: note.NewRepository(nil),
 		HTTPPrefix: "/api/v1", GinMode: "test", CORSAllowedOrigins: []string{"*"},
 	}
 }
@@ -152,7 +152,7 @@ func TestNotesPagination(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"id", "title", "content", "created_at", "updated_at"}).
 			AddRow(3, "third", "note", now, now))
 	deps := testDependencies()
-	deps.Notes = note.NewService(note.NewRepository(db))
+	deps.Notes = note.NewRepository(db)
 	res := httptest.NewRecorder()
 	NewRouter(deps).ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/api/v1/notes?page=2&page_size=2", nil))
 

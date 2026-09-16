@@ -17,8 +17,8 @@ import (
 )
 
 type handler struct {
-	logger  *logrus.Logger
-	service *note.Service
+	logger     *logrus.Logger
+	repository *note.Repository
 }
 
 type input struct {
@@ -97,7 +97,7 @@ func (h handler) list(c *gin.Context) {
 	if !ok {
 		return
 	}
-	notes, total, err := h.service.List(c.Request.Context(), page, pageSize)
+	notes, total, err := h.repository.List(c.Request.Context(), page, pageSize)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -110,7 +110,7 @@ func (h handler) get(c *gin.Context) {
 	if !ok {
 		return
 	}
-	n, err := h.service.Get(c.Request.Context(), noteID)
+	n, err := h.repository.Get(c.Request.Context(), noteID)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -123,7 +123,7 @@ func (h handler) create(c *gin.Context) {
 	if !ok {
 		return
 	}
-	n, err := h.service.Create(c.Request.Context(), note.Values{Title: values.Title, Content: values.Content})
+	n, err := h.repository.Create(c.Request.Context(), note.Values{Title: values.Title, Content: values.Content})
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -140,7 +140,7 @@ func (h handler) update(c *gin.Context) {
 	if !ok {
 		return
 	}
-	n, err := h.service.Update(c.Request.Context(), noteID, note.Values{Title: values.Title, Content: values.Content})
+	n, err := h.repository.Update(c.Request.Context(), noteID, note.Values{Title: values.Title, Content: values.Content})
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -153,7 +153,7 @@ func (h handler) delete(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.service.Delete(c.Request.Context(), noteID); err != nil {
+	if err := h.repository.Delete(c.Request.Context(), noteID); err != nil {
 		h.writeError(c, err)
 		return
 	}

@@ -17,7 +17,7 @@ import (
 type Dependencies struct {
 	Logger               *logrus.Logger
 	Readiness            []health.Check
-	Notes                *note.Service
+	Notes                *note.Repository
 	HTTPPrefix           string
 	GinMode              string
 	CORSAllowedOrigins   []string

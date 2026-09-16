@@ -7,8 +7,8 @@ import (
 	"go-web-template/internal/note"
 )
 
-func Register(router *gin.RouterGroup, logger *logrus.Logger, service *note.Service) {
-	h := handler{logger: logger, service: service}
+func Register(router *gin.RouterGroup, logger *logrus.Logger, repository *note.Repository) {
+	h := handler{logger: logger, repository: repository}
 	router.GET("/notes", h.list)
 	router.POST("/notes", h.create)
 	router.GET("/notes/:id", h.get)

@@ -68,7 +68,7 @@ func checkReadmeComponents(t *testing.T, readme string, opts options) {
 	}
 	contains(false, "## 创建项目", "go run ./cmd/scaffold", "go-web-template", "-frontend=embed")
 	contains(false, "{{", "}}")
-	contains(true, "config.example.yaml", "CONFIG_FILE", "HTTP_ADDR", "HTTP_WRITE_TIMEOUT", "LOG_FILE", "X-Request-ID", "/health", "/ready", "/version", "make test", "make build", "make release", "docker compose --profile app up -d --build")
+	contains(true, "AGENTS.md", "docs/architecture.md", "Handler → Repository", "按需创建 Service", "config.example.yaml", "CONFIG_FILE", "HTTP_ADDR", "HTTP_WRITE_TIMEOUT", "LOG_FILE", "X-Request-ID", "/health", "/ready", "/version", "make test", "make build", "make release", "docker compose --profile app up -d --build")
 	contains(opts.database != "none", "DATABASE_DSN", "cmd/migrate", "MIGRATE_ON_START")
 	for _, database := range []string{"postgres", "mysql"} {
 		contains(opts.database == database, "migrations/"+database)
