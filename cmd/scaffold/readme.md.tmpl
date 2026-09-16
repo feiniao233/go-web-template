@@ -1,0 +1,189 @@
+# {{.Name}}
+
+可扩展的 Go Web 服务，使用 Gin，组件组合为 `{{join .Components " + "}}`。
+
+## 已选择组件
+
+本项目由脚手架生成，未选择的适配器和迁移目录已经移除。
+{{if ne .Database "none"}}
+业务数据库使用 {{.DatabaseName}}，通过 GORM 访问并使用显式 SQL 迁移。
+{{else}}
+当前未启用业务数据库。Notes 示例路由仍然保留，通过参数校验后的数据访问请求会返回 HTTP 503；接入存储后可继续使用。
+{{end}}
+## 运行
+
+要求 Go 1.27。{{if .Services}}先启动已选择的外部服务，并设置以下连接参数：{{else}}当前无需启动外部服务，可以直接运行：{{end}}
+
+```sh
+{{if .Services}}docker compose up -d {{join .Services " "}}
+{{end}}{{if eq .Database "postgres"}}export DATABASE_DSN='postgres://postgres:postgres@localhost:5432/app?sslmode=disable'
+{{else if eq .Database "mysql"}}export DATABASE_DSN='root:root@tcp(localhost:3306)/app?charset=utf8mb4&parseTime=true&loc=UTC'
+{{end}}{{if eq .Telemetry "clickhouse"}}export CLICKHOUSE_DSN='clickhouse://app:app@localhost:9000/app?compress=lz4'
+{{else if eq .Telemetry "tdengine"}}export TDENGINE_DSN='root:taosdata@ws(localhost:6041)/'
+{{end}}{{if .Redis}}export REDIS_URL='redis://localhost:6379/0'
+{{end}}{{if .MQTT}}export MQTT_URL='tcp://localhost:1883'
+export MQTT_CLIENT_ID='{{.Name}}'
+{{end}}go run ./cmd/server
+```
+
+{{if .Services}}等待外部服务就绪后再启动应用。已选择的依赖会注册到 `/ready`。
+
+{{end}}在另一个终端检查服务：
+
+```sh
+curl http://localhost:8080/health
+curl http://localhost:8080/ready
+{{if ne .Database "none"}}curl 'http://localhost:8080/api/v1/notes?page=1&page_size=20'
+{{end}}```
+
+## 配置
+
+YAML 配置包含 `{{join .ConfigSections "`、`"}}` 分组，参考 `config.example.yaml`。环境变量使用 `HTTP_ADDR` 这类扁平名称。
+
+`config.yaml` 是主配置源，进程环境变量用于部署覆盖。优先级为：进程环境变量 > `config.yaml` > 代码内安全默认值。程序不读取 `.env` 文件。
+
+部署时可显式指定文件路径：
+
+```sh
+server -config /etc/my-service/config.yaml
+```
+
+也可以使用 `CONFIG_FILE` 设置默认路径。流式接口可将 `HTTP_WRITE_TIMEOUT` 设为 `0s`。
+
+如需区分开发和交付环境，可维护外部的 `configs/dev.yaml`、`configs/release.yaml`，启动时通过 `-config` 明确选择。地址、账号和密钥继续外置，不嵌入二进制。
+
+日志默认以 JSON 输出到 stdout；设置 `LOG_FILE` 后会同时写入 stdout 和自动轮转的日志文件。调用方传入的合法 `X-Request-ID` 会被保留并写入请求上下文，否则服务生成 UUID；业务代码可通过 `requestid.FromContext(ctx)` 读取。
+
+`HTTP_PREFIX` 默认 `/api/v1`，只作用于业务路由；`/health`、`/ready`、`/version` 始终位于根路径。CORS 默认允许所有来源且不携带凭据；生产环境如开启凭据，必须配置明确来源。
+{{if ne .Database "none"}}
+数据库连接池和 GORM 慢查询日志可通过 `DB_*` 环境变量调整。`MIGRATE_ON_START` 控制服务启动时是否执行 {{.DatabaseName}} 迁移。
+{{end}}
+## 目录结构
+
+```text
+cmd/server                 进程入口与信号处理
+{{if ne .Database "none"}}cmd/migrate                {{.DatabaseName}} 迁移命令
+{{end}}internal/bootstrap         依赖装配、启动、关闭和资源清理
+internal/config            系统环境变量与 YAML 配置
+internal/httpapi           Gin 总路由
+internal/httpapi/middleware 通用 HTTP 中间件
+internal/httpapi/response   统一响应
+internal/httpapi/system     健康检查与版本接口
+internal/httpapi/note       Notes Handler 与路由
+internal/note              Notes 的模型、数据访问和业务服务
+internal/platform/database 公共数据库层
+{{if ne .Database "none"}}internal/platform/database/{{.Database}} {{.DatabaseName}} Adapter
+migrations/{{.Database}}        {{.DatabaseName}} 显式 SQL 迁移
+{{end}}{{if ne .Telemetry "none"}}internal/platform/{{.Telemetry}} {{.TelemetryName}} 客户端
+migrations/{{.Telemetry}}      {{.TelemetryName}} 独立迁移目录
+{{end}}{{if .Redis}}internal/platform/redis    Redis 客户端
+{{end}}{{if .MQTT}}internal/platform/mqtt     MQTT 客户端、重连、发布和订阅
+{{end}}{{if .RedisStream}}internal/platform/redisstream Redis Stream Consumer Group 消费器
+{{end}}{{if .EmbedFrontend}}internal/httpapi/frontend  前端静态资源和 SPA fallback
+{{end}}internal/platform/logging  JSON 日志和文件轮转
+internal/integration       外部集成的启动、就绪检查和关闭
+internal/requestid         Request ID 上下文传递
+internal/worker            后台 Worker 启动、异常联动和优雅停止
+```
+
+## 添加业务模块
+
+1. 在 `internal/<业务名>` 添加模型、具体 Repository 和 Service。
+2. 在 `internal/httpapi/<业务名>` 添加该模块的 Handler 和路由注册。
+3. 在 `internal/bootstrap` 手工创建 Repository、Service，并通过 `httpapi.Dependencies` 注入。
+{{if ne .Database "none"}}
+关系库表变更放入 `migrations/{{.Database}}`，不要使用 `AutoMigrate`。
+{{end}}{{if ne .Telemetry "none"}}
+{{.TelemetryName}} 查询集中放在业务 Adapter 的 `queries/*.sql`，Handler 和 Service 不写 SQL。
+{{end}}
+常驻任务通过 bootstrap 中的 `workers.Add("名称", func(ctx context.Context) error { ... })` 注册。任一 Worker 返回错误会停止 HTTP 服务并取消其他 Worker；进程退出时 Worker 必须响应 `ctx.Done()`。
+
+## API
+
+```text
+GET    /health
+GET    /ready
+GET    /version
+GET    /api/v1/notes?page=1&page_size=20
+POST   /api/v1/notes       {"title":"hello","content":"world"}
+GET    /api/v1/notes/{id}
+PUT    /api/v1/notes/{id}  {"title":"hello","content":"updated"}
+DELETE /api/v1/notes/{id}
+```
+
+普通成功响应的 body `code` 与真实 HTTP 状态一致，例如 HTTP 200 返回 `{"code":200,"msg":"ok","data":...}`，HTTP 201 返回 `{"code":201,"msg":"created","data":...}`；分页响应额外包含 `total`、`page`、`page_size`。错误响应同样使用真实 HTTP 状态，body 为 `{"code":状态码,"msg":"...","data":null}`。删除返回 HTTP 200。`page_size` 默认 20，最大 100。
+
+## 检查
+
+```sh
+make test
+make build
+make release VERSION=1.0.0 COMMIT=abc123
+{{if ne .Database "none"}}go run ./cmd/migrate -command up
+go run ./cmd/migrate -command down -steps 1
+go run ./cmd/migrate -command version
+{{end}}```
+
+`VERSION`、`COMMIT` 通过 Make 变量写入 `/version`；`make release` 默认生成 Linux amd64 的 `dist/server` 和 `dist/server.sha256`，可用 `RELEASE_GOOS`、`RELEASE_GOARCH` 覆盖。
+{{if ne .Telemetry "none"}}
+## {{.TelemetryName}}
+
+{{if eq .Telemetry "clickhouse"}}ClickHouse 运行时使用官方 Native Client。{{else}}TDengine 运行时只使用官方 WebSocket Driver。{{end}}采集表结构依赖具体项目的数据模型，`migrations/{{.Telemetry}}` 提供独立迁移目录，不预置通用遥测表。
+{{end}}{{if .MQTT}}
+## MQTT
+
+服务启动时连接 Broker、掉线自动重连、恢复订阅，并把连接状态加入 `/ready`；业务模块在 `internal/bootstrap` 中通过 `integrations.MQTT.Subscribe` 注册主题。消息回调应尽快写入有界 channel 后返回。
+{{end}}{{if .RedisStream}}
+## Redis Stream
+
+Consumer Group 消费器处理成功后才 ACK；普通 Handler 错误不 ACK，消息保留在当前 consumer 的 PEL 中。通过 `WithRetry(retryIdle, maxDeliveries, dlqStream)` 可以启用运行时重试：只重试 idle 时间达到 `retryIdle` 的当前 consumer pending 消息，并在投递次数达到 `maxDeliveries` 后先写入 DLQ、再 ACK 原消息。`dlqStream` 为空时默认使用 `<stream>:dlq`。对于数据格式错误、缺少必填字段等重试也不会恢复的消息，可返回 `redisstream.Reject(err)` 直接进入 DLQ。
+
+Redis 读写、Claim、ACK 或 DLQ 写入等基础设施错误仍会让 Consumer 返回错误，由 Worker 的 fail-fast 机制停止服务。该实现面向当前固定 consumer 的单机部署，不使用 `XAUTOCLAIM` 接管其他 consumer 的 pending；Handler 应按消息可能重复投递设计为幂等。
+
+示例：
+
+```go
+consumer, err := redisstream.New(
+    redisClient,
+    "device-events",
+    "device-workers",
+    "default_consumer",
+    500*time.Millisecond,
+    100,
+    redisstream.WithRetry(30*time.Second, 5, ""),
+)
+if err != nil {
+    return err
+}
+
+workers.Add("device-events", func(ctx context.Context) error {
+    return consumer.Run(ctx, func(ctx context.Context, message redis.XMessage) error {
+        if _, ok := message.Values["data"]; !ok {
+            return redisstream.Reject(errors.New("data is required"))
+        }
+        return handleDeviceEvent(ctx, message)
+    })
+})
+```
+{{end}}{{if .EmbedFrontend}}
+## 前端嵌入
+
+`internal/httpapi/frontend/dist` 会编译进二进制，未知的非 API 路由回退到 `index.html`。将前端构建产物输出或复制到该目录即可。
+{{end}}
+## 容器运行
+{{if .Services}}
+Compose 的外部服务为 `{{join .Services "`、`"}}`。仅启动这些服务：
+
+```sh
+docker compose up -d {{join .Services " "}}
+```
+{{else}}
+当前 Compose 仅包含应用服务，无需单独启动外部依赖。
+{{end}}
+构建并启动应用（同时启动已选择的依赖）：
+
+```sh
+docker compose --profile app up -d --build
+```
+
+应用镜像使用非 root 用户运行。离线环境可先导出构建后的镜像，部署时不需要 Go 工具链。

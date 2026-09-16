@@ -31,6 +31,8 @@ go run ./cmd/scaffold \
 
 初始化器会先打印裁剪清单；可加 `-dry-run` 只预览。正式执行会替换 module、生成存储装配和 Compose，删除未选择的 Adapter、迁移和初始化器自身，最后执行 `gofmt`、`go mod tidy` 和 `go test ./...`。它不会初始化 Git 或提交代码。
 
+新项目的 README 按所选组件从 `cmd/scaffold/readme.md.tmpl` 生成，包含对应的运行参数、目录、迁移命令和完整使用示例。初始化时会覆盖复制来的 README；项目说明可在初始化完成后补充。`-dry-run` 不会修改 README。
+
 ## 运行
 
 要求 Go 1.27。未初始化的模板默认使用 PostgreSQL 和可选 Redis；生成项目会要求已选择的业务库和采集库提供 DSN，并把它们注册到 `/ready`。
@@ -184,5 +186,3 @@ docker compose --profile app up -d --build
 ```
 
 应用镜像使用非 root 用户运行。离线环境可先导出构建后的镜像，部署时不需要 Go 工具链。
-
-定时任务、其他消息队列和认证未加入默认基础设施。
