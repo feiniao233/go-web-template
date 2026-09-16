@@ -5,9 +5,9 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"
 
 	"go-web-template/internal/httpapi/response"
@@ -19,7 +19,7 @@ func Request(logger *logrus.Logger) gin.HandlerFunc {
 		start := time.Now()
 		requestID := strings.TrimSpace(c.GetHeader("X-Request-ID"))
 		if !validRequestID(requestID) {
-			requestID = uuid.NewString()
+			requestID = uuid.NewV4().String()
 		}
 		c.Header("X-Request-ID", requestID)
 		c.Set("request_id", requestID)

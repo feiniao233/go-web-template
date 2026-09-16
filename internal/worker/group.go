@@ -35,7 +35,6 @@ func (g *Group) Run(ctx context.Context) error {
 	}
 	group, ctx := errgroup.WithContext(ctx)
 	for _, item := range g.workers {
-		item := item
 		group.Go(func() error {
 			if err := item.run(ctx); err != nil {
 				if ctx.Err() != nil && errors.Is(err, ctx.Err()) {

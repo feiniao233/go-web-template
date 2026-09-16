@@ -33,7 +33,7 @@ go run ./cmd/scaffold \
 
 ## 运行
 
-要求 Go 1.26。未初始化的模板默认使用 PostgreSQL 和可选 Redis；生成项目会要求已选择的业务库和采集库提供 DSN，并把它们注册到 `/ready`。
+要求 Go 1.27。未初始化的模板默认使用 PostgreSQL 和可选 Redis；生成项目会要求已选择的业务库和采集库提供 DSN，并把它们注册到 `/ready`。
 
 ```sh
 go run ./cmd/server

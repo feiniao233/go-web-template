@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -78,9 +79,7 @@ type LogConfig struct {
 func Load(configFile string) (Config, error) {
 	v := viper.New()
 	configFileRequired := configFile != ""
-	if configFile == "" {
-		configFile = "config.yaml"
-	}
+	configFile = cmp.Or(configFile, "config.yaml")
 	v.SetConfigFile(configFile)
 	settings := []struct {
 		key          string
@@ -127,8 +126,7 @@ func Load(configFile string) (Config, error) {
 		}
 	}
 	if err := v.ReadInConfig(); err != nil {
-		var notFound viper.ConfigFileNotFoundError
-		if configFileRequired || (!errors.As(err, &notFound) && !errors.Is(err, os.ErrNotExist)) {
+		if _, notFound := errors.AsType[viper.ConfigFileNotFoundError](err); configFileRequired || (!notFound && !errors.Is(err, os.ErrNotExist)) {
 			return Config{}, fmt.Errorf("read %s: %w", configFile, err)
 		}
 	}

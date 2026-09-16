@@ -1,6 +1,10 @@
 package response
 
-import "github.com/gin-gonic/gin"
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+)
 
 type body struct {
 	Code int    `json:"code"`
@@ -20,7 +24,14 @@ func Success(c *gin.Context, status int, msg string, data any) {
 }
 
 func Page(c *gin.Context, msg string, data any, total int64, page, pageSize int) {
-	c.JSON(200, pageBody{body: body{Code: 200, Msg: msg, Data: data}, Total: total, Page: page, PageSize: pageSize})
+	c.JSON(http.StatusOK, pageBody{
+		Code:     http.StatusOK,
+		Msg:      msg,
+		Data:     data,
+		Total:    total,
+		Page:     page,
+		PageSize: pageSize,
+	})
 }
 
 func Error(c *gin.Context, status int, msg string) {

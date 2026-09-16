@@ -18,13 +18,13 @@ func TestWorkerErrorCancelsGroup(t *testing.T) {
 	})
 	group.Add("failing", func(context.Context) error { return errors.New("boom") })
 
-	err := group.Run(context.Background())
+	err := group.Run(t.Context())
 	require.ErrorContains(t, err, "worker failing: boom")
 	<-cancelled
 }
 
 func TestCancellationIsGraceful(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	group := New()
 	group.Add("consumer", func(ctx context.Context) error {

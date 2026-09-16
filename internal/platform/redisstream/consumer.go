@@ -1,6 +1,7 @@
 package redisstream
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,9 +39,7 @@ func WithRetry(retryIdle time.Duration, maxDeliveries int64, dlqStream string) O
 	return func(c *Consumer) {
 		c.retryIdle = retryIdle
 		c.maxDeliveries = maxDeliveries
-		if dlqStream != "" {
-			c.dlqStream = dlqStream
-		}
+		c.dlqStream = cmp.Or(dlqStream, c.dlqStream)
 	}
 }
 

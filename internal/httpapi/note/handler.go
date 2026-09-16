@@ -52,8 +52,7 @@ func decode(c *gin.Context) (input, bool) {
 }
 
 func writeDecodeError(c *gin.Context, err error) {
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		response.Error(c, http.StatusRequestEntityTooLarge, "request body is too large")
 		return
 	}

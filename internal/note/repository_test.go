@@ -1,7 +1,6 @@
 package note
 
 import (
-	"context"
 	"errors"
 	"regexp"
 	"testing"
@@ -32,7 +31,7 @@ func TestRepositoryList(t *testing.T) {
 		WithArgs(2, 2).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "title", "content", "created_at", "updated_at"}).
 			AddRow(1, "hello", "world", now, now))
-	notes, total, err := NewRepository(db).List(context.Background(), 2, 2)
+	notes, total, err := NewRepository(db).List(t.Context(), 2, 2)
 
 	require.NoError(t, err)
 	require.Len(t, notes, 1)

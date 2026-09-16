@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"os"
@@ -213,9 +214,7 @@ func adaptReadme(root string, opts options) error {
 }
 
 func validate(opts *options) error {
-	if opts.frontend == "" {
-		opts.frontend = "none"
-	}
+	opts.frontend = cmp.Or(opts.frontend, "none")
 	if err := module.CheckPath(opts.module); err != nil {
 		return fmt.Errorf("invalid module path: %w", err)
 	}
@@ -409,7 +408,7 @@ func (i *Integrations) Close() error { return i.MQTT.Close() }
 
 func renderStorage(opts options) string {
 	var imports, fields, open, migrate, checks, resources strings.Builder
-	imports.WriteString("\"errors\"\n\t\"fmt\"\n\n\t\"github.com/sirupsen/logrus\"\n\n\t\"go-web-template/internal/config\"\n\t\"go-web-template/internal/health\"\n\t\"go-web-template/internal/platform/database\"\n")
+	imports.WriteString("\"errors\"\n\t\"fmt\"\n\t\"slices\"\n\n\t\"github.com/sirupsen/logrus\"\n\n\t\"go-web-template/internal/config\"\n\t\"go-web-template/internal/health\"\n\t\"go-web-template/internal/platform/database\"\n")
 	fields.WriteString("\tPrimary *database.Database\n")
 	if opts.database == "postgres" {
 		imports.WriteString("\tpostgresstore \"go-web-template/internal/platform/database/postgres\"\n\tpostgresmigrations \"go-web-template/migrations/postgres\"\n")
@@ -454,7 +453,7 @@ func renderStorage(opts options) string {
 	if opts.redis {
 		assignments += ", Redis: redisClient"
 	}
-	return "package storage\n\nimport (\n\t" + imports.String() + ")\n\ntype closer interface { Close() error }\n\ntype Storage struct {\n" + fields.String() + "\tchecks []health.Check\n\tclosers []closer\n}\n\nfunc Open(cfg config.Config, logger *logrus.Logger) (*Storage, error) {\n" + open.String() + "\tresult := &Storage{" + assignments + ", closers: []closer{" + resources.String() + "}}\n" + checks.String() + "\treturn result, nil\n}\n\nfunc (s *Storage) Checks() []health.Check { return s.checks }\n\nfunc (s *Storage) Close() error { return closeAll(s.closers) }\n\nfunc closeAll(resources []closer) error {\n\tvar errs []error\n\tfor i := len(resources)-1; i >= 0; i-- { if err := resources[i].Close(); err != nil { errs = append(errs, err) } }\n\treturn errors.Join(errs...)\n}\n\nfunc Migrate(cfg config.Config, logger *logrus.Logger, command string, steps int) (uint, bool, error) {\n" + migrate.String() + "}\n"
+	return "package storage\n\nimport (\n\t" + imports.String() + ")\n\ntype closer interface { Close() error }\n\ntype Storage struct {\n" + fields.String() + "\tchecks []health.Check\n\tclosers []closer\n}\n\nfunc Open(cfg config.Config, logger *logrus.Logger) (*Storage, error) {\n" + open.String() + "\tresult := &Storage{" + assignments + ", closers: []closer{" + resources.String() + "}}\n" + checks.String() + "\treturn result, nil\n}\n\nfunc (s *Storage) Checks() []health.Check { return s.checks }\n\nfunc (s *Storage) Close() error { return closeAll(s.closers) }\n\nfunc closeAll(resources []closer) error {\n\tvar errs []error\n\tfor _, resource := range slices.Backward(resources) { if err := resource.Close(); err != nil { errs = append(errs, err) } }\n\treturn errors.Join(errs...)\n}\n\nfunc Migrate(cfg config.Config, logger *logrus.Logger, command string, steps int) (uint, bool, error) {\n" + migrate.String() + "}\n"
 }
 
 func primaryOpen(adapter, label, migrations string) string {

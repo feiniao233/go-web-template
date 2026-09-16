@@ -3,6 +3,7 @@ package storage
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/sirupsen/logrus"
 
@@ -96,8 +97,8 @@ func (s *Storage) Checks() []health.Check { return s.checks }
 
 func (s *Storage) Close() error {
 	var errs []error
-	for i := len(s.closers) - 1; i >= 0; i-- {
-		if err := s.closers[i].Close(); err != nil {
+	for _, resource := range slices.Backward(s.closers) {
+		if err := resource.Close(); err != nil {
 			errs = append(errs, err)
 		}
 	}

@@ -2,6 +2,7 @@ package system
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"sync"
 	"time"
@@ -36,10 +37,7 @@ func (h handler) ready(c *gin.Context) {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, check := range h.checks {
-		check := check
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			status := "ok"
 			if err := check.Ping(ctx); err != nil {
 				status = "unavailable"
@@ -47,11 +45,11 @@ func (h handler) ready(c *gin.Context) {
 			mu.Lock()
 			statuses[check.Name] = status
 			mu.Unlock()
-		}()
+		})
 	}
 	wg.Wait()
 
-	for _, status := range statuses {
+	for status := range maps.Values(statuses) {
 		if status != "ok" {
 			response.Error(c, http.StatusServiceUnavailable, "dependency is unavailable")
 			return

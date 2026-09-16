@@ -61,7 +61,7 @@ func TestHandlerErrorOption(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	require.NotNil(t, consumer.onHandlerError)
-	consumer.onHandlerError(context.Background(), redis.XMessage{ID: "1-0"}, context.Canceled)
+	consumer.onHandlerError(t.Context(), redis.XMessage{ID: "1-0"}, context.Canceled)
 	require.True(t, called)
 }
 
