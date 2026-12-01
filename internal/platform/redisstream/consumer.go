@@ -153,11 +153,8 @@ func (c *Consumer) retryPending(ctx context.Context, handle func(context.Context
 	pending, err := c.client.XPendingExt(ctx, &redis.XPendingExtArgs{
 		Stream: c.stream, Group: c.group, Start: "-", End: "+", Count: c.count, Consumer: c.consumer, Idle: c.retryIdle,
 	}).Result()
-	if errors.Is(err, redis.Nil) || len(pending) == 0 {
-		return false, nil
-	}
 	if err != nil {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, redis.Nil) {
 			return false, nil
 		}
 		return false, fmt.Errorf("read Redis Stream pending messages: %w", err)
@@ -185,7 +182,7 @@ func (c *Consumer) retryPending(ctx context.Context, handle func(context.Context
 			}
 		}
 	}
-	return true, nil
+	return len(pending) > 0, nil
 }
 
 func (c *Consumer) claim(ctx context.Context, id string) ([]redis.XMessage, error) {

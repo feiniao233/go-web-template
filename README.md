@@ -149,7 +149,7 @@ go run ./cmd/migrate -command version
 
 ClickHouse 运行时使用官方 Native Client；TDengine 只使用 WebSocket Driver。采集表结构依赖具体项目的数据模型，因此脚手架只提供独立迁移目录，不预置通用遥测表。
 
-选择 MQTT 后，服务启动时连接 Broker、掉线自动重连、恢复订阅，并把连接状态加入 `/ready`；业务模块在 `internal/bootstrap` 中通过 `integrations.MQTT.Subscribe` 注册主题。协议解析和消息处理放在业务入口包中，bootstrap 只负责注册。队列容量、满载行为、确认时机、重试和退出策略见 [架构约定](docs/architecture.md#消息处理)。内存入队不代表业务处理成功。
+选择 MQTT 后，服务启动时连接 Broker、掉线后自动重连并用原主题、QoS 和回调恢复已成功注册的订阅。只有连接已建立且这些订阅全部获 Broker 确认，MQTT 就绪检查才通过。每次重连最多尝试恢复 3 次，仍失败的主题可通过 `Subscribe` 手动重试，也会在下次重连时再次恢复；业务模块在 `internal/bootstrap` 中通过 `integrations.MQTT.Subscribe` 注册主题。协议解析和消息处理放在业务入口包中，bootstrap 只负责注册。队列容量、满载行为、确认时机、重试和退出策略见 [架构约定](docs/architecture.md#消息处理)。内存入队不代表业务处理成功。
 
 选择 Redis Stream 后会保留 Consumer Group 消费器。处理成功后才 ACK；普通 Handler 错误不 ACK，消息保留在当前 consumer 的 PEL 中。通过 `WithRetry(retryIdle, maxDeliveries, dlqStream)` 可以启用运行时重试：只重试 idle 时间达到 `retryIdle` 的当前 consumer pending 消息，并在投递次数达到 `maxDeliveries` 后先写入 DLQ、再 ACK 原消息。`dlqStream` 为空时默认使用 `<stream>:dlq`。对于数据格式错误、缺少必填字段等重试也不会恢复的消息，可返回 `redisstream.Reject(err)` 直接进入 DLQ。Redis 读写、Claim、ACK 或 DLQ 写入等基础设施错误仍会让 Consumer 返回错误，由 Worker 的 fail-fast 机制停止服务。该实现面向当前固定 consumer 的单机部署，不使用 `XAUTOCLAIM` 接管其他 consumer 的 pending；Handler 应按消息可能重复投递设计为幂等。
 

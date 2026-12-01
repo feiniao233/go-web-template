@@ -74,6 +74,27 @@ func TestConsumerRuntime(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 	require.NoError(t, client.Ping(t.Context()).Err())
 
+	t.Run("reports pending query failure", func(t *testing.T) {
+		name := fmt.Sprintf("retry-test-%d", time.Now().UnixNano())
+		err := client.Do(t.Context(), "ACL", "SETUSER", name, "on", "nopass", "~"+name,
+			"+xgroup", "+xreadgroup", "+ping", "+hello", "+client").Err()
+		if redis.HasErrorPrefix(err, "NOPERM") {
+			t.Skip("Redis test account cannot create the restricted fixture user")
+		}
+		require.NoError(t, err)
+		defer client.Do(t.Context(), "ACL", "DELUSER", name)
+		defer client.Del(t.Context(), name)
+		limited := redis.NewClient(&redis.Options{Addr: addr, Username: name, Password: name})
+		defer limited.Close()
+		consumer, err := New(limited, name, "workers", "worker", 20*time.Millisecond, 1, WithRetry(time.Second, 2, ""))
+		require.NoError(t, err)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		err = consumer.Run(ctx, func(context.Context, redis.XMessage) error { return nil })
+		require.ErrorContains(t, err, "NOPERM")
+		require.ErrorContains(t, err, "pending")
+	})
+
 	t.Run("retries to default DLQ", func(t *testing.T) {
 		stream := fmt.Sprintf("redisstream:test:%d", time.Now().UnixNano())
 		group := stream + ":group"

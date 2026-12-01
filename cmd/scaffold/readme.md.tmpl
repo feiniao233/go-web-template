@@ -141,7 +141,7 @@ go run ./cmd/migrate -command version
 {{end}}{{if .MQTT}}
 ## MQTT
 
-服务启动时连接 Broker、掉线自动重连、恢复订阅，并把连接状态加入 `/ready`；业务模块在 `internal/bootstrap` 中通过 `integrations.MQTT.Subscribe` 注册主题。协议解析和消息处理放在业务入口包中，bootstrap 只负责注册。队列容量、满载行为、确认时机、重试和退出策略见 [架构约定](docs/architecture.md#消息处理)。内存入队不代表业务处理成功。
+服务启动时连接 Broker、掉线后自动重连并用原主题、QoS 和回调恢复已成功注册的订阅。只有连接已建立且这些订阅全部获 Broker 确认，MQTT 就绪检查才通过。每次重连最多尝试恢复 3 次，仍失败的主题可通过 `Subscribe` 手动重试，也会在下次重连时再次恢复；业务模块在 `internal/bootstrap` 中通过 `integrations.MQTT.Subscribe` 注册主题。协议解析和消息处理放在业务入口包中，bootstrap 只负责注册。队列容量、满载行为、确认时机、重试和退出策略见 [架构约定](docs/architecture.md#消息处理)。内存入队不代表业务处理成功。
 {{end}}{{if .RedisStream}}
 ## Redis Stream
 
