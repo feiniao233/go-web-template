@@ -8,7 +8,7 @@
 {{if ne .Database "none"}}
 业务数据库使用 {{.DatabaseName}}，通过 GORM 访问并使用显式 SQL 迁移。
 {{else}}
-当前未启用业务数据库。Notes 示例路由仍然保留，通过参数校验后的数据访问请求会返回 HTTP 503；接入存储后可继续使用。
+当前生成的是无业务数据库的服务。业务路由可在启动时单独注册。
 {{end}}
 ## 运行
 
@@ -23,7 +23,7 @@
 {{end}}{{if .Redis}}export REDIS_URL='redis://localhost:6379/0'
 {{end}}{{if .MQTT}}export MQTT_URL='tcp://localhost:1883'
 export MQTT_CLIENT_ID='{{.Name}}'
-{{end}}go run ./cmd/server
+{{end}}make run
 ```
 
 {{if .Services}}等待外部服务就绪后再启动应用。已选择的依赖会注册到 `/ready`。
@@ -54,6 +54,8 @@ server -config /etc/my-service/config.yaml
 
 日志默认以 JSON 输出到 stdout；设置 `LOG_FILE` 后会同时写入 stdout 和自动轮转的日志文件。调用方传入的合法 `X-Request-ID` 会被保留并写入请求上下文，否则服务生成 UUID；业务代码可通过 `requestid.FromContext(ctx)` 读取。
 
+`HTTP_CRUD_TIMEOUT`（YAML 中的 `http.crud_timeout`）为普通业务路由设置处理期限，默认 `5s`，须大于零。{{if ne .Database "none"}}等数据库连接和执行 SQL 共用这段时间，笔记接口超时返回 HTTP 503。{{end}}健康检查和 Swagger 使用各自的路由。
+
 `HTTP_PREFIX` 默认 `/api/v1`，只作用于业务路由；`/health`、`/ready`、`/version` 始终位于根路径。CORS 默认允许所有来源且不携带凭据；生产环境如开启凭据，必须配置明确来源。
 {{if ne .Database "none"}}
 数据库连接池和 GORM 慢查询日志可通过 `DB_*` 环境变量调整。`MIGRATE_ON_START` 控制服务启动时是否执行 {{.DatabaseName}} 迁移。
@@ -69,17 +71,18 @@ internal/httpapi           Gin 总路由
 internal/httpapi/middleware 通用 HTTP 中间件
 internal/httpapi/response   统一响应
 internal/httpapi/system     健康检查与版本接口
-internal/httpapi/note       Notes Handler 与路由
+{{if ne .Database "none"}}internal/httpapi/note       Notes Handler 与路由
 internal/note              Notes 的模型和数据访问
 internal/platform/database 公共数据库层
-{{if ne .Database "none"}}internal/platform/database/{{.Database}} {{.DatabaseName}} Adapter
+internal/platform/database/{{.Database}} {{.DatabaseName}} Adapter
 migrations/{{.Database}}        {{.DatabaseName}} 显式 SQL 迁移
 {{end}}{{if ne .Telemetry "none"}}internal/platform/{{.Telemetry}} {{.TelemetryName}} 客户端
 migrations/{{.Telemetry}}      {{.TelemetryName}} 独立迁移目录
 {{end}}{{if .Redis}}internal/platform/redis    Redis 客户端
 {{end}}{{if .MQTT}}internal/platform/mqtt     MQTT 客户端、重连、发布和订阅
 {{end}}{{if .RedisStream}}internal/platform/redisstream Redis Stream Consumer Group 消费器
-{{end}}{{if .EmbedFrontend}}internal/httpapi/frontend  前端静态资源和 SPA fallback
+{{end}}{{if or .EmbedFrontend .UISDKFrontend}}internal/httpapi/frontend  前端静态资源和 SPA fallback
+{{end}}{{if .UISDKFrontend}}web/                      Vue 3、TypeScript、Vite 和 UI SDK 源码
 {{end}}internal/platform/logging  JSON 日志和文件轮转
 internal/integration       外部集成的启动、就绪检查和关闭
 internal/requestid         Request ID 上下文传递
@@ -88,11 +91,11 @@ internal/worker            后台 Worker 启动、异常联动和优雅停止
 
 ## 添加业务模块
 
-先阅读 [AGENTS.md](AGENTS.md) 和 [架构约定](docs/architecture.md)。Note CRUD 示例采用 Handler → Repository；复杂业务采用 Handler → Service → Repository。
+先阅读 [AGENTS.md](AGENTS.md) 和 [架构约定](docs/architecture.md)。简单 CRUD 采用 Handler → Repository，复杂业务采用 Handler → Service → Repository。
 
 1. 在 `internal/<业务名>` 添加模型和具体 Repository；只有业务规则、事务编排或跨资源协调需要 Service。
 2. 在 `internal/httpapi/<业务名>` 添加该模块的 Handler 和路由注册。
-3. 在 `internal/bootstrap` 手工创建 Repository、按需创建 Service，并通过 `httpapi.Dependencies` 注入。
+3. 在 `internal/bootstrap` 手工创建 Repository、按需创建 Service，并通过 `httpapi.Dependencies.RegisterAPI` 注册业务路由。
 {{if ne .Database "none"}}
 关系库表变更放入 `migrations/{{.Database}}`，不要使用 `AutoMigrate`。
 {{end}}{{if ne .Telemetry "none"}}
@@ -102,18 +105,22 @@ internal/worker            后台 Worker 启动、异常联动和优雅停止
 
 ## API
 
+Swagger 文档默认关闭。用 `HTTP_SWAGGER_ENABLED=true make run` 启用，也可以在 `config.yaml` 中设置 `http.swagger_enabled: true`。按默认监听地址启动后，打开 `http://localhost:8080/swagger/index.html` 即可查看和调试接口。工具可直接读取 `/swagger/doc.json`，其中的业务路径会跟随 `HTTP_PREFIX`。
+
+修改 Handler 的 Swaggo 注释后，运行 `make swagger` 更新 `internal/httpapi/swagger/swagger.json`，再重新构建或启动服务。生成工具版本由 `go.mod` 固定。 新业务模型放在其他目录时，把该目录加入 Makefile 中 `swag init` 的 `-d` 列表。
+
 ```text
 GET    /health
 GET    /ready
 GET    /version
-GET    /api/v1/notes?page=1&page_size=20
+{{if ne .Database "none"}}GET    /api/v1/notes?page=1&page_size=20
 POST   /api/v1/notes       {"title":"hello","content":"world"}
 GET    /api/v1/notes/{id}
 PUT    /api/v1/notes/{id}  {"title":"hello","content":"updated"}
 DELETE /api/v1/notes/{id}
-```
+{{end}}```
 
-普通成功响应的 body `code` 与真实 HTTP 状态一致，例如 HTTP 200 返回 `{"code":200,"msg":"ok","data":...}`，HTTP 201 返回 `{"code":201,"msg":"created","data":...}`；分页响应额外包含 `total`、`page`、`page_size`。错误响应同样使用真实 HTTP 状态，body 为 `{"code":状态码,"msg":"...","data":null}`。删除返回 HTTP 200。`page_size` 默认 20，最大 100。
+普通成功响应的 body `code` 与真实 HTTP 状态一致，例如 HTTP 200 返回 `{"code":200,"msg":"ok","data":...}`，HTTP 201 返回 `{"code":201,"msg":"created","data":...}`；分页响应额外包含 `total`、`page`、`page_size`。错误响应同样使用真实 HTTP 状态，body 为 `{"code":状态码,"msg":"...","data":null}`。{{if ne .Database "none"}}删除笔记返回 HTTP 200。`page_size` 默认 20，最大 100。{{end}}
 
 ## 检查
 
@@ -126,7 +133,7 @@ go run ./cmd/migrate -command down -steps 1
 go run ./cmd/migrate -command version
 {{end}}```
 
-`VERSION`、`COMMIT` 通过 Make 变量写入 `/version`；`make release` 默认生成 Linux amd64 的 `dist/server` 和 `dist/server.sha256`，可用 `RELEASE_GOOS`、`RELEASE_GOARCH` 覆盖。
+`make run`、`make build`、`make release` 和 `make image` 默认从 Git 取版本和提交号，并写入 UTC 构建时间。可以用 `VERSION`、`COMMIT`、`BUILD_TIME` 显式覆盖。没有提交时版本为 `dev`，提交号为 `unknown`。`make release` 默认生成 Linux amd64 的 `dist/server` 和 `dist/server.sha256`，可用 `RELEASE_GOOS`、`RELEASE_GOARCH` 覆盖。
 {{if ne .Telemetry "none"}}
 ## {{.TelemetryName}}
 
@@ -167,6 +174,27 @@ workers.Add("device-events", func(ctx context.Context) error {
     })
 })
 ```
+{{end}}{{if .UISDKFrontend}}
+## UI SDK 前端
+
+本地开发和构建需要 Node.js 22.12+。先按上面的运行步骤配置后端依赖。分别在两个终端启动 Go 和 Vite。
+
+```sh
+go run ./cmd/server
+```
+
+```sh
+npm --prefix web ci
+npm --prefix web run dev
+```
+
+打开 `http://localhost:5173/`。Vite 会代理 Go API，默认目标是 `http://127.0.0.1:8080`，可用 `WEB_BACKEND_URL` 覆盖。业务路径跟随 Go 的 `HTTP_PREFIX`。
+
+运行 `make run` 可在 `http://localhost:8080/` 访问嵌入的页面。`make build`、`make release` 和 Docker 构建都会先编译前端再编译 Go，发布环境运行 Go 二进制即可。
+
+{{if eq .Database "none"}}首页展示就绪状态和构建信息。
+{{else}}工作台提供笔记分页、添加、编辑、删除，以及服务状态页。
+{{end}}主题变量在 `web/src/styles.css`，Go 请求封装在 `web/src/api.ts`。
 {{end}}{{if .EmbedFrontend}}
 ## 前端嵌入
 
@@ -185,7 +213,8 @@ docker compose up -d {{join .Services " "}}
 构建并启动应用（同时启动已选择的依赖）：
 
 ```sh
-docker compose --profile app up -d --build
+make compose-build
+docker compose --profile app up -d --no-build
 ```
 
 应用镜像使用非 root 用户运行。离线环境可先导出构建后的镜像，部署时不需要 Go 工具链。

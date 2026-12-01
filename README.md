@@ -15,7 +15,7 @@ go run ./cmd/scaffold \
   -redis=true \
   -mqtt=true \
   -redis-stream=true \
-  -frontend=embed
+  -frontend=ui-sdk
 ```
 
 支持的选择：
@@ -26,19 +26,21 @@ go run ./cmd/scaffold \
 -redis     true | false
 -mqtt      true | false
 -redis-stream true | false（要求 -redis=true）
--frontend  embed | none
+-frontend  ui-sdk | embed | none
 ```
 
-初始化器会先打印裁剪清单；可加 `-dry-run` 只预览。正式执行会替换 module、生成存储装配和 Compose，删除未选择的 Adapter、迁移和初始化器自身，最后执行 `gofmt`、`go mod tidy` 和 `go test ./...`。它不会初始化 Git 或提交代码。
+初始化器会先打印裁剪清单；可加 `-dry-run` 只预览。正式执行会在临时副本中替换 module、生成装配和 Compose、裁剪组件并运行 `gofmt`、`go mod tidy` 和 `go test ./...`，通过后再应用结果。选择 `-database=none` 时会一起裁掉 Notes 示例、Swagger 中的笔记接口和 GORM。它不会初始化 Git 或提交代码。
 
 新项目的 README 按所选组件从 `cmd/scaffold/readme.md.tmpl` 生成，包含对应的运行参数、目录、迁移命令和完整使用示例。初始化时会覆盖复制来的 README；项目说明可在初始化完成后补充。`-dry-run` 不会修改 README。
+
+本地可以用 `bash scripts/verify-scaffold.sh <postgres|mysql-ui|none>` 复现 CI 的生成检查。
 
 ## 运行
 
 要求 Go 1.27。未初始化的模板默认使用 PostgreSQL 和可选 Redis；生成项目会要求已选择的业务库和采集库提供 DSN，并把它们注册到 `/ready`。
 
 ```sh
-go run ./cmd/server
+make run
 curl http://localhost:8080/health
 curl 'http://localhost:8080/api/v1/notes?page=1&page_size=20'
 ```
@@ -49,7 +51,7 @@ curl 'http://localhost:8080/api/v1/notes?page=1&page_size=20'
 docker compose up -d
 export DATABASE_DSN='postgres://postgres:postgres@localhost:5432/app?sslmode=disable'
 export REDIS_URL='redis://localhost:6379/0'
-go run ./cmd/server
+make run
 ```
 
 YAML 配置按 `http`、`database`、`telemetry`、`redis`、`mqtt`、`cors` 和 `log` 两级分组，参考 `config.example.yaml`。环境变量仍使用 `HTTP_ADDR`、`DATABASE_DSN` 这类扁平名称。
@@ -67,6 +69,8 @@ server -config /etc/my-service/config.yaml
 如需区分开发和交付环境，可维护外部的 `configs/dev.yaml`、`configs/release.yaml`，启动时通过 `-config` 明确选择。脚手架不把环境配置嵌入二进制：程序本身已有安全默认值，地址、账号和密钥继续外置，避免修改配置必须重新构建以及敏感值进入二进制。
 
 日志默认以 JSON 输出到 stdout；设置 `LOG_FILE` 后会同时写入 stdout 和自动轮转的日志文件。调用方传入的合法 `X-Request-ID` 会被保留并写入请求上下文，否则服务生成 UUID；业务代码可通过 `requestid.FromContext(ctx)` 读取。
+
+`HTTP_CRUD_TIMEOUT`（YAML 中的 `http.crud_timeout`）为普通业务路由设置处理期限，默认 `5s`，须大于零。等数据库连接和执行 SQL 共用这段时间，笔记接口超时返回 HTTP 503。健康检查和 Swagger 使用各自的路由。
 
 `HTTP_PREFIX` 默认 `/api/v1`，只作用于业务路由；`/health`、`/ready`、`/version` 始终位于根路径。CORS 默认允许所有来源且不携带凭据；生产环境如开启凭据，必须配置明确来源。数据库连接池和 GORM 慢查询日志可通过 `DB_*` 环境变量调整。
 
@@ -105,13 +109,17 @@ migrations/tdengine        TDengine 独立迁移目录
 
 1. 在 `internal/<业务名>` 添加模型和具体 Repository；只有业务规则、事务编排或跨资源协调需要 Service。
 2. 在 `internal/httpapi/<业务名>` 添加该模块的 Handler 和路由注册。
-3. 在 `internal/bootstrap` 手工创建 Repository、按需创建 Service，并通过 `httpapi.Dependencies` 注入。
+3. 在 `internal/bootstrap` 手工创建 Repository、按需创建 Service，并通过 `httpapi.Dependencies.RegisterAPI` 注册业务路由。
 4. 关系库表变更放入对应的 `migrations/<数据库>`，不要使用 `AutoMigrate`。
 5. ClickHouse/TDengine 查询集中放在业务 Adapter 的 `queries/*.sql`，Handler 和 Service 不写 SQL。
 
 MQTT 订阅、Redis Stream Consumer 等常驻任务通过 bootstrap 中的 `workers.Add("名称", func(ctx context.Context) error { ... })` 注册。可恢复错误应在 Worker 内限次退避重试，耗尽后按明确策略记录、隔离或返回；任一 Worker 返回错误会停止 HTTP 服务并取消其他 Worker；进程退出时 Worker 必须响应 `ctx.Done()`。
 
 ## API
+
+Swagger 文档默认关闭。用 `HTTP_SWAGGER_ENABLED=true make run` 启用，也可以在 `config.yaml` 中设置 `http.swagger_enabled: true`。按默认监听地址启动后，打开 `http://localhost:8080/swagger/index.html` 即可查看和调试接口。工具可直接读取 `/swagger/doc.json`，其中的业务路径会跟随 `HTTP_PREFIX`。
+
+修改 Handler 的 Swaggo 注释后，运行 `make swagger` 更新 `internal/httpapi/swagger/swagger.json`，再重新构建或启动服务。生成工具版本由 `go.mod` 固定。 新业务模型放在其他目录时，把该目录加入 Makefile 中 `swag init` 的 `-d` 列表。
 
 ```text
 GET    /health
@@ -137,7 +145,7 @@ go run ./cmd/migrate -command down -steps 1
 go run ./cmd/migrate -command version
 ```
 
-`VERSION`、`COMMIT` 通过 Make 变量写入 `/version`；`make release` 默认生成 Linux amd64 的 `dist/server` 和 `dist/server.sha256`，可用 `RELEASE_GOOS`、`RELEASE_GOARCH` 覆盖。`MIGRATE_ON_START` 控制服务启动时是否执行所选关系库迁移。
+`make run`、`make build`、`make release` 和 `make image` 默认从 Git 取版本和提交号，并写入 UTC 构建时间。可以用 `VERSION`、`COMMIT`、`BUILD_TIME` 显式覆盖。没有提交时版本为 `dev`，提交号为 `unknown`。`make release` 默认生成 Linux amd64 的 `dist/server` 和 `dist/server.sha256`，可用 `RELEASE_GOOS`、`RELEASE_GOARCH` 覆盖。`MIGRATE_ON_START` 控制服务启动时是否执行所选关系库迁移。
 
 ClickHouse 运行时使用官方 Native Client；TDengine 只使用 WebSocket Driver。采集表结构依赖具体项目的数据模型，因此脚手架只提供独立迁移目录，不预置通用遥测表。
 
@@ -171,7 +179,15 @@ workers.Add("device-events", func(ctx context.Context) error {
 })
 ```
 
-选择 `-frontend=embed` 后，`internal/httpapi/frontend/dist` 会编译进二进制，未知的非 API 路由回退到 `index.html`。将前端构建产物输出或复制到该目录即可。
+## 前端
+
+选择 `-frontend=ui-sdk` 会保留 `web/` 内的 Vue 3、TypeScript、Vite 和 UI SDK 源码。启用关系库的项目有笔记增删改查、分页和服务状态页。选择 `-database=none` 时，首页展示就绪状态和构建信息。
+
+生成项目后，使用 Node.js 22.12+ 安装依赖。开发时分别运行 `go run ./cmd/server` 和 `npm --prefix web ci && npm --prefix web run dev`，打开 `http://localhost:5173/`。Vite 将请求代理到 `http://127.0.0.1:8080`，可用 `WEB_BACKEND_URL` 调整目标。业务路径跟随 Go 的 `HTTP_PREFIX`。
+
+`make run`、`make build`、`make release` 和 Docker 构建会先编译并嵌入前端。生成的 Go 二进制直接从根路径提供页面。
+
+已有静态前端的项目可以选择 `-frontend=embed`，将构建产物放到 `internal/httpapi/frontend/dist`。未知的非 API 路由会回退到 `index.html`。
 
 ## 容器运行
 
@@ -184,7 +200,8 @@ docker compose up -d
 带应用一起构建和启动：
 
 ```sh
-docker compose --profile app up -d --build
+make compose-build
+docker compose --profile app up -d --no-build
 ```
 
 应用镜像使用非 root 用户运行。离线环境可先导出构建后的镜像，部署时不需要 Go 工具链。

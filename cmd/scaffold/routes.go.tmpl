@@ -1,0 +1,32 @@
+package bootstrap
+
+import (
+	{{if or .Notes .Embed .UI}}"github.com/gin-gonic/gin"{{end}}
+	"github.com/sirupsen/logrus"
+
+	"go-web-template/internal/httpapi"
+	{{if or .Embed .UI}}"go-web-template/internal/httpapi/frontend"{{end}}
+	{{if .Notes}}
+	noteapi "go-web-template/internal/httpapi/note"
+	"go-web-template/internal/note"
+	{{end}}
+	"go-web-template/internal/storage"
+)
+
+func configureRoutes(routes *httpapi.Dependencies, stores *storage.Storage, logger *logrus.Logger) {
+	{{if .Notes}}
+	notes := note.NewRepository(stores.Primary.ORM())
+	routes.RegisterAPI = func(api *gin.RouterGroup) {
+		noteapi.Register(api, logger, notes)
+	}
+	{{end}}
+	{{if .UI}}
+	routes.Frontend = func(router *gin.Engine, prefix string) gin.HandlerFunc {
+		return frontend.RegisterUI(router, prefix, {{.Notes}})
+	}
+	{{else if .Embed}}
+	routes.Frontend = func(_ *gin.Engine, prefix string) gin.HandlerFunc {
+		return frontend.Handler(prefix)
+	}
+	{{end}}
+}

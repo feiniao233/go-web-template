@@ -34,7 +34,7 @@ func main() {
 	flag.BoolVar(&opts.redis, "redis", true, "include Redis")
 	flag.BoolVar(&opts.mqtt, "mqtt", false, "include MQTT client")
 	flag.BoolVar(&opts.redisStream, "redis-stream", false, "include Redis Stream consumer")
-	flag.StringVar(&opts.frontend, "frontend", "none", "embed or none")
+	flag.StringVar(&opts.frontend, "frontend", "none", "ui-sdk, embed, or none")
 	flag.BoolVar(&opts.dryRun, "dry-run", false, "show changes without writing")
 	flag.Parse()
 	if err := run(opts); err != nil {
@@ -63,6 +63,21 @@ func run(opts options) error {
 	if opts.dryRun {
 		return nil
 	}
+	stage, err := os.MkdirTemp("", "go-web-scaffold-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	if err := stageProject(root, stage); err != nil {
+		return fmt.Errorf("stage project: %w", err)
+	}
+	if err := generateProject(stage, opts, deletions); err != nil {
+		return err
+	}
+	return publishProject(stage, root, deletions)
+}
+
+func generateProject(root string, opts options, deletions []string) error {
 	for _, path := range deletions {
 		if err := os.RemoveAll(filepath.Join(root, path)); err != nil {
 			return fmt.Errorf("delete %s: %w", path, err)
@@ -83,7 +98,7 @@ func run(opts options) error {
 	if err := adaptTests(root, opts.database); err != nil {
 		return err
 	}
-	if err := adaptRouter(root, opts.frontend); err != nil {
+	if err := configureRoutesAndBuild(root, opts); err != nil {
 		return err
 	}
 	if err := adaptReadme(root, opts); err != nil {
@@ -92,7 +107,12 @@ func run(opts options) error {
 	if err := replaceModule(root, opts.module, opts.name); err != nil {
 		return err
 	}
-	for _, command := range [][]string{{"gofmt", "-w", "cmd", "internal", "migrations"}, {"go", "mod", "tidy"}, {"go", "test", "./..."}} {
+	commands := [][]string{{"gofmt", "-w", "cmd", "internal", "migrations"}, {"go", "mod", "tidy"}}
+	if opts.database == "none" {
+		commands = append(commands, []string{"go", "tool", "swag", "init", "-d", "cmd/server,internal/httpapi", "-g", "main.go", "--outputTypes", "json", "-o", "internal/httpapi/swagger"})
+	}
+	commands = append(commands, []string{"go", "test", "./..."})
+	for _, command := range commands {
 		cmd := exec.Command(command[0], command[1:]...)
 		cmd.Dir = root
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
@@ -107,7 +127,7 @@ func adaptTests(root, database string) error {
 	if database != "mysql" {
 		return nil
 	}
-	for _, filename := range []string{"internal/note/repository_test.go", "internal/httpapi/router_test.go"} {
+	for _, filename := range []string{"internal/note/repository_test.go", "internal/httpapi/note_test.go"} {
 		path := filepath.Join(root, filename)
 		contents, err := os.ReadFile(path)
 		if err != nil {
@@ -145,16 +165,16 @@ func validate(opts *options) error {
 	if opts.redisStream && !opts.redis {
 		return fmt.Errorf("redis-stream requires redis")
 	}
-	if opts.frontend != "embed" && opts.frontend != "none" {
-		return fmt.Errorf("frontend must be embed or none")
+	if opts.frontend != "ui-sdk" && opts.frontend != "embed" && opts.frontend != "none" {
+		return fmt.Errorf("frontend must be ui-sdk, embed, or none")
 	}
 	return nil
 }
 
 func deletionList(opts options) []string {
-	paths := []string{"cmd/scaffold"}
+	paths := []string{"cmd/scaffold", ".github/workflows/scaffold.yml", "scripts/verify-scaffold.sh"}
 	if opts.database == "none" {
-		paths = append(paths, "cmd/migrate", "internal/httpapi/router_test.go", "internal/note/repository_test.go")
+		paths = append(paths, "cmd/migrate", "migrations/internal/runner", "internal/storage/storage_test.go", "internal/httpapi/note_test.go", "internal/httpapi/note", "internal/note", "internal/platform/database")
 	}
 	if opts.database != "postgres" {
 		paths = append(paths, "internal/platform/database/postgres", "migrations/postgres")
@@ -177,27 +197,13 @@ func deletionList(opts options) []string {
 	if !opts.redisStream {
 		paths = append(paths, "internal/platform/redisstream")
 	}
-	if opts.frontend != "embed" {
+	if opts.frontend == "none" {
 		paths = append(paths, "internal/httpapi/frontend")
 	}
+	if opts.frontend != "ui-sdk" {
+		paths = append(paths, "web")
+	}
 	return paths
-}
-
-func adaptRouter(root, frontend string) error {
-	if frontend != "embed" {
-		return nil
-	}
-	path := filepath.Join(root, "internal/httpapi/router.go")
-	contents, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	updated := strings.Replace(string(contents), "\t\"go-web-template/internal/health\"\n", "\t\"go-web-template/internal/health\"\n\t\"go-web-template/internal/httpapi/frontend\"\n", 1)
-	updated = strings.Replace(updated, "router.NoRoute(func(c *gin.Context) { response.Error(c, http.StatusNotFound, \"not found\") })", "router.NoRoute(frontend.Handler(dependencies.HTTPPrefix))", 1)
-	if updated == string(contents) {
-		return fmt.Errorf("adapt frontend router: expected template markers not found")
-	}
-	return os.WriteFile(path, []byte(updated), 0o644)
 }
 
 func replaceModule(root, modulePath, name string) error {
@@ -206,7 +212,7 @@ func replaceModule(root, modulePath, name string) error {
 			return err
 		}
 		if entry.IsDir() {
-			if entry.Name() == ".git" {
+			if entry.Name() == ".git" || path == filepath.Join(root, "web", "node_modules") {
 				return filepath.SkipDir
 			}
 			return nil
@@ -317,64 +323,6 @@ func (i *Integrations) Close() error { return i.MQTT.Close() }
 `
 }
 
-func renderStorage(opts options) string {
-	var imports, fields, open, migrate, checks, resources strings.Builder
-	imports.WriteString("\"errors\"\n\t\"fmt\"\n\t\"slices\"\n\n\t\"github.com/sirupsen/logrus\"\n\n\t\"go-web-template/internal/config\"\n\t\"go-web-template/internal/health\"\n\t\"go-web-template/internal/platform/database\"\n")
-	fields.WriteString("\tPrimary *database.Database\n")
-	if opts.database == "postgres" {
-		imports.WriteString("\tpostgresstore \"go-web-template/internal/platform/database/postgres\"\n\tpostgresmigrations \"go-web-template/migrations/postgres\"\n")
-		open.WriteString(primaryOpen("postgresstore", "PostgreSQL", "postgresmigrations"))
-		migrate.WriteString(primaryMigrate("postgresstore", "postgresmigrations"))
-	} else if opts.database == "mysql" {
-		imports.WriteString("\tmysqlstore \"go-web-template/internal/platform/database/mysql\"\n\tmysqlmigrations \"go-web-template/migrations/mysql\"\n")
-		open.WriteString(primaryOpen("mysqlstore", "MySQL", "mysqlmigrations"))
-		migrate.WriteString(primaryMigrate("mysqlstore", "mysqlmigrations"))
-	} else {
-		open.WriteString("\tprimary := database.Disabled()\n")
-		migrate.WriteString("\treturn 0, false, fmt.Errorf(\"this project has no relational database\")\n")
-	}
-	resources.WriteString("primary")
-	checks.WriteString("\tif primary.Enabled() { result.checks = append(result.checks, health.Check{Name: \"database\", Ping: primary.Ping}) }\n")
-	if opts.telemetry == "clickhouse" {
-		imports.WriteString("\tclickhousestore \"go-web-template/internal/platform/clickhouse\"\n")
-		fields.WriteString("\tClickHouse *clickhousestore.ClickHouse\n")
-		open.WriteString("\tif cfg.Telemetry.ClickHouseDSN == \"\" { closeAll([]closer{primary}); return nil, fmt.Errorf(\"CLICKHOUSE_DSN is required\") }\n\ttelemetry, err := clickhousestore.Open(cfg.Telemetry.ClickHouseDSN, clickhousestore.Options{MaxOpenConns: cfg.Telemetry.MaxOpenConns, MaxIdleConns: cfg.Telemetry.MaxIdleConns, ConnMaxLifetime: cfg.Telemetry.ConnMaxLifetime})\n\tif err != nil { closeAll([]closer{primary}); return nil, err }\n")
-		resources.WriteString(", telemetry")
-		checks.WriteString("\tresult.checks = append(result.checks, health.Check{Name: \"clickhouse\", Ping: telemetry.Ping})\n")
-	} else if opts.telemetry == "tdengine" {
-		imports.WriteString("\ttdenginestore \"go-web-template/internal/platform/tdengine\"\n")
-		fields.WriteString("\tTDengine *tdenginestore.TDengine\n")
-		open.WriteString("\tif cfg.Telemetry.TDengineDSN == \"\" { closeAll([]closer{primary}); return nil, fmt.Errorf(\"TDENGINE_DSN is required\") }\n\ttelemetry, err := tdenginestore.Open(cfg.Telemetry.TDengineDSN, tdenginestore.Options{MaxOpenConns: cfg.Telemetry.MaxOpenConns, MaxIdleConns: cfg.Telemetry.MaxIdleConns, ConnMaxLifetime: cfg.Telemetry.ConnMaxLifetime})\n\tif err != nil { closeAll([]closer{primary}); return nil, err }\n")
-		resources.WriteString(", telemetry")
-		checks.WriteString("\tresult.checks = append(result.checks, health.Check{Name: \"tdengine\", Ping: telemetry.Ping})\n")
-	}
-	if opts.redis {
-		imports.WriteString("\tredisstore \"go-web-template/internal/platform/redis\"\n")
-		fields.WriteString("\tRedis *redisstore.Redis\n")
-		open.WriteString("\tredisClient, err := redisstore.Open(cfg.Redis.URL)\n\tif err != nil { closeAll([]closer{" + resources.String() + "}); return nil, err }\n")
-		resources.WriteString(", redisClient")
-		checks.WriteString("\tif redisClient.Enabled() { result.checks = append(result.checks, health.Check{Name: \"redis\", Ping: redisClient.Ping}) }\n")
-	}
-	assignments := "Primary: primary"
-	if opts.telemetry == "clickhouse" {
-		assignments += ", ClickHouse: telemetry"
-	} else if opts.telemetry == "tdengine" {
-		assignments += ", TDengine: telemetry"
-	}
-	if opts.redis {
-		assignments += ", Redis: redisClient"
-	}
-	return "package storage\n\nimport (\n\t" + imports.String() + ")\n\ntype closer interface { Close() error }\n\ntype Storage struct {\n" + fields.String() + "\tchecks []health.Check\n\tclosers []closer\n}\n\nfunc Open(cfg config.Config, logger *logrus.Logger) (*Storage, error) {\n" + open.String() + "\tresult := &Storage{" + assignments + ", closers: []closer{" + resources.String() + "}}\n" + checks.String() + "\treturn result, nil\n}\n\nfunc (s *Storage) Checks() []health.Check { return s.checks }\n\nfunc (s *Storage) Close() error { return closeAll(s.closers) }\n\nfunc closeAll(resources []closer) error {\n\tvar errs []error\n\tfor _, resource := range slices.Backward(resources) { if err := resource.Close(); err != nil { errs = append(errs, err) } }\n\treturn errors.Join(errs...)\n}\n\nfunc Migrate(cfg config.Config, logger *logrus.Logger, command string, steps int) (uint, bool, error) {\n" + migrate.String() + "}\n"
-}
-
-func primaryOpen(adapter, label, migrations string) string {
-	return "\tif cfg.Database.DSN == \"\" { return nil, fmt.Errorf(\"DATABASE_DSN is required\") }\n\tprimary, err := " + adapter + ".Open(cfg.Database.DSN, database.Options{MaxOpenConns: cfg.Database.MaxOpenConns, MaxIdleConns: cfg.Database.MaxIdleConns, ConnMaxLifetime: cfg.Database.ConnMaxLifetime, SlowThreshold: cfg.Database.SlowThreshold, LogLevel: cfg.Database.LogLevel, Logger: logger})\n\tif err != nil { return nil, err }\n\tif cfg.Database.MigrateOnStart { if err := " + migrations + ".Up(primary.SQL()); err != nil { _ = primary.Close(); return nil, fmt.Errorf(\"migrate " + label + ": %w\", err) } }\n"
-}
-
-func primaryMigrate(adapter, migrations string) string {
-	return "\tif cfg.Database.DSN == \"\" { return 0, false, fmt.Errorf(\"DATABASE_DSN is required\") }\n\tprimary, err := " + adapter + ".Open(cfg.Database.DSN, database.Options{MaxOpenConns: cfg.Database.MaxOpenConns, MaxIdleConns: cfg.Database.MaxIdleConns, ConnMaxLifetime: cfg.Database.ConnMaxLifetime, SlowThreshold: cfg.Database.SlowThreshold, LogLevel: cfg.Database.LogLevel, Logger: logger})\n\tif err != nil { return 0, false, err }\n\tdefer primary.Close()\n\tswitch command { case \"up\": err = " + migrations + ".Up(primary.SQL()); case \"down\": if steps <= 0 { return 0, false, fmt.Errorf(\"steps must be positive\") }; err = " + migrations + ".Down(primary.SQL(), steps); case \"version\": return " + migrations + ".Version(primary.SQL()); default: return 0, false, fmt.Errorf(\"unsupported migration command %q\", command) }\n\tif err != nil { return 0, false, err }; return " + migrations + ".Version(primary.SQL())\n"
-}
-
 func renderCompose(opts options) string {
 	var services, volumes strings.Builder
 	var appEnvironment, dependencies strings.Builder
@@ -411,7 +359,7 @@ func renderCompose(opts options) string {
 		appEnvironment.WriteString("      MQTT_URL: tcp://mosquitto:1883\n      MQTT_CLIENT_ID: " + opts.name + "\n")
 		dependencies.WriteString("      mosquitto:\n        condition: service_started\n")
 	}
-	services.WriteString("  app:\n    profiles: [\"app\"]\n    build:\n      context: .\n      args:\n        VERSION: ${VERSION:-dev}\n        COMMIT: ${COMMIT:-unknown}\n        BUILD_TIME: ${BUILD_TIME:-unknown}\n    environment:\n      HTTP_ADDR: \":8080\"\n")
+	services.WriteString("  app:\n    profiles: [\"app\"]\n    build:\n      context: .\n      args:\n        VERSION: ${VERSION:-dev}\n        COMMIT: ${COMMIT:-unknown}\n        BUILD_TIME: ${BUILD_TIME:-}\n    environment:\n      HTTP_ADDR: \":8080\"\n")
 	services.WriteString(appEnvironment.String())
 	if dependencies.Len() > 0 {
 		services.WriteString("    depends_on:\n" + dependencies.String())

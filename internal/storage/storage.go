@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -26,13 +27,13 @@ type Storage struct {
 	closers []closer
 }
 
-func Open(cfg config.Config, logger *logrus.Logger) (*Storage, error) {
+func Open(ctx context.Context, cfg config.Config, logger *logrus.Logger) (*Storage, error) {
 	primary, err := openPrimary(cfg, logger)
 	if err != nil {
 		return nil, err
 	}
 	if primary.Enabled() && cfg.Database.MigrateOnStart {
-		if err := postgresmigrations.Up(primary.SQL()); err != nil {
+		if err := postgresmigrations.UpContext(ctx, primary.SQL()); err != nil {
 			_ = primary.Close()
 			return nil, fmt.Errorf("migrate PostgreSQL: %w", err)
 		}
@@ -64,7 +65,7 @@ func openPrimary(cfg config.Config, logger *logrus.Logger) (*database.Database, 
 	return primary, nil
 }
 
-func Migrate(cfg config.Config, logger *logrus.Logger, command string, steps int) (uint, bool, error) {
+func Migrate(ctx context.Context, cfg config.Config, logger *logrus.Logger, command string, steps int) (uint, bool, error) {
 	primary, err := openPrimary(cfg, logger)
 	if err != nil {
 		return 0, false, err
@@ -75,21 +76,21 @@ func Migrate(cfg config.Config, logger *logrus.Logger, command string, steps int
 	}
 	switch command {
 	case "up":
-		err = postgresmigrations.Up(primary.SQL())
+		err = postgresmigrations.UpContext(ctx, primary.SQL())
 	case "down":
 		if steps <= 0 {
 			return 0, false, fmt.Errorf("steps must be positive")
 		}
-		err = postgresmigrations.Down(primary.SQL(), steps)
+		err = postgresmigrations.DownContext(ctx, primary.SQL(), steps)
 	case "version":
-		return postgresmigrations.Version(primary.SQL())
+		return postgresmigrations.VersionContext(ctx, primary.SQL())
 	default:
 		return 0, false, fmt.Errorf("unsupported migration command %q", command)
 	}
 	if err != nil {
 		return 0, false, err
 	}
-	version, dirty, versionErr := postgresmigrations.Version(primary.SQL())
+	version, dirty, versionErr := postgresmigrations.VersionContext(ctx, primary.SQL())
 	return version, dirty, versionErr
 }
 

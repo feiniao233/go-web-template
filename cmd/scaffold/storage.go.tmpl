@@ -1,0 +1,142 @@
+package storage
+
+import (
+	"context"
+	"errors"
+	{{if or .Database .ClickHouse .TDengine}}"fmt"{{end}}
+	"slices"
+
+	"github.com/sirupsen/logrus"
+	"go-web-template/internal/config"
+	"go-web-template/internal/health"
+	{{if .Database}}
+	"go-web-template/internal/platform/database"
+	relational "go-web-template/internal/platform/database/{{.Database}}"
+	migration "go-web-template/migrations/{{.Database}}"
+	{{end}}
+	{{if .ClickHouse}}clickhouse "go-web-template/internal/platform/clickhouse"{{end}}
+	{{if .TDengine}}tdengine "go-web-template/internal/platform/tdengine"{{end}}
+	{{if .Redis}}redis "go-web-template/internal/platform/redis"{{end}}
+)
+
+type closer interface { Close() error }
+
+type Storage struct {
+	{{if .Database}}Primary *database.Database{{end}}
+	{{if .ClickHouse}}ClickHouse *clickhouse.ClickHouse{{end}}
+	{{if .TDengine}}TDengine *tdengine.TDengine{{end}}
+	{{if .Redis}}Redis *redis.Redis{{end}}
+	checks []health.Check
+	closers []closer
+}
+
+func Open(ctx context.Context, cfg config.Config, logger *logrus.Logger) (*Storage, error) {
+	result := &Storage{}
+	{{if .Database}}
+	primary, err := openPrimary(cfg, logger)
+	if err != nil {
+		return nil, err
+	}
+	result.Primary = primary
+	result.closers = append(result.closers, primary)
+	if cfg.Database.MigrateOnStart {
+		if err := migration.UpContext(ctx, primary.SQL()); err != nil {
+			return nil, errors.Join(fmt.Errorf("migrate {{.DatabaseName}}: %w", err), result.Close())
+		}
+	}
+	result.checks = append(result.checks, health.Check{Name: "database", Ping: primary.Ping})
+	{{end}}
+	{{if or .ClickHouse .TDengine}}
+	{{if .ClickHouse}}
+	if cfg.Telemetry.ClickHouseDSN == "" {
+		return nil, errors.Join(fmt.Errorf("CLICKHOUSE_DSN is required"), result.Close())
+	}
+	clickhouseClient, err := clickhouse.Open(cfg.Telemetry.ClickHouseDSN, clickhouse.Options{
+		MaxOpenConns: cfg.Telemetry.MaxOpenConns, MaxIdleConns: cfg.Telemetry.MaxIdleConns,
+		ConnMaxLifetime: cfg.Telemetry.ConnMaxLifetime,
+	})
+	if err != nil {
+		return nil, errors.Join(err, result.Close())
+	}
+	result.ClickHouse = clickhouseClient
+	result.closers = append(result.closers, clickhouseClient)
+	result.checks = append(result.checks, health.Check{Name: "clickhouse", Ping: clickhouseClient.Ping})
+	{{else}}
+	if cfg.Telemetry.TDengineDSN == "" {
+		return nil, errors.Join(fmt.Errorf("TDENGINE_DSN is required"), result.Close())
+	}
+	tdengineClient, err := tdengine.Open(cfg.Telemetry.TDengineDSN, tdengine.Options{
+		MaxOpenConns: cfg.Telemetry.MaxOpenConns, MaxIdleConns: cfg.Telemetry.MaxIdleConns,
+		ConnMaxLifetime: cfg.Telemetry.ConnMaxLifetime,
+	})
+	if err != nil {
+		return nil, errors.Join(err, result.Close())
+	}
+	result.TDengine = tdengineClient
+	result.closers = append(result.closers, tdengineClient)
+	result.checks = append(result.checks, health.Check{Name: "tdengine", Ping: tdengineClient.Ping})
+	{{end}}
+	{{end}}
+	{{if .Redis}}
+	redisClient, err := redis.Open(cfg.Redis.URL)
+	if err != nil {
+		return nil, errors.Join(err, result.Close())
+	}
+	result.Redis = redisClient
+	result.closers = append(result.closers, redisClient)
+	if redisClient.Enabled() {
+		result.checks = append(result.checks, health.Check{Name: "redis", Ping: redisClient.Ping})
+	}
+	{{end}}
+	return result, nil
+}
+
+func (s *Storage) Checks() []health.Check { return s.checks }
+
+func (s *Storage) Close() error {
+	var errs []error
+	for _, resource := range slices.Backward(s.closers) {
+		if err := resource.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+{{if .Database}}
+func openPrimary(cfg config.Config, logger *logrus.Logger) (*database.Database, error) {
+	if cfg.Database.DSN == "" {
+		return nil, fmt.Errorf("DATABASE_DSN is required")
+	}
+	return relational.Open(cfg.Database.DSN, database.Options{
+		MaxOpenConns: cfg.Database.MaxOpenConns, MaxIdleConns: cfg.Database.MaxIdleConns,
+		ConnMaxLifetime: cfg.Database.ConnMaxLifetime, SlowThreshold: cfg.Database.SlowThreshold,
+		LogLevel: cfg.Database.LogLevel, Logger: logger,
+	})
+}
+
+func Migrate(ctx context.Context, cfg config.Config, logger *logrus.Logger, command string, steps int) (uint, bool, error) {
+	primary, err := openPrimary(cfg, logger)
+	if err != nil {
+		return 0, false, err
+	}
+	defer primary.Close()
+	switch command {
+	case "up":
+		err = migration.UpContext(ctx, primary.SQL())
+	case "down":
+		if steps <= 0 {
+			return 0, false, fmt.Errorf("steps must be positive")
+		}
+		err = migration.DownContext(ctx, primary.SQL(), steps)
+	case "version":
+		return migration.VersionContext(ctx, primary.SQL())
+	default:
+		return 0, false, fmt.Errorf("unsupported migration command %q", command)
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return migration.VersionContext(ctx, primary.SQL())
+}
+{{end}}

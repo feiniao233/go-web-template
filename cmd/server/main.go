@@ -11,6 +11,9 @@ import (
 	"go-web-template/internal/bootstrap"
 )
 
+// @title   Service API
+// @version 1.0
+// @produce json
 func main() {
 	configFile := flag.String("config", os.Getenv("CONFIG_FILE"), "configuration file path")
 	flag.Parse()

@@ -1,9 +1,11 @@
 http:
   addr: ":8080"
   prefix: "/api/v1"
+  swagger_enabled: false
   read_header_timeout: 5s
   read_timeout: 15s
   write_timeout: 30s
+  crud_timeout: 5s
   idle_timeout: 60s
   max_header_bytes: 1048576
   gin_mode: release

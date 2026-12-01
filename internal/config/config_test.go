@@ -11,7 +11,7 @@ import (
 
 var configKeys = []string{
 	"HTTP_ADDR", "HTTP_PREFIX", "HTTP_READ_HEADER_TIMEOUT", "HTTP_READ_TIMEOUT", "HTTP_WRITE_TIMEOUT",
-	"HTTP_IDLE_TIMEOUT", "HTTP_MAX_HEADER_BYTES", "GIN_MODE", "DATABASE_DSN", "DB_MAX_OPEN_CONNS", "DB_MAX_IDLE_CONNS",
+	"HTTP_IDLE_TIMEOUT", "HTTP_CRUD_TIMEOUT", "HTTP_MAX_HEADER_BYTES", "HTTP_SWAGGER_ENABLED", "GIN_MODE", "DATABASE_DSN", "DB_MAX_OPEN_CONNS", "DB_MAX_IDLE_CONNS",
 	"DB_CONN_MAX_LIFETIME", "DB_SLOW_THRESHOLD", "DB_LOG_LEVEL", "MIGRATE_ON_START", "CLICKHOUSE_DSN", "TDENGINE_DSN",
 	"TELEMETRY_MAX_OPEN_CONNS", "TELEMETRY_MAX_IDLE_CONNS", "TELEMETRY_CONN_MAX_LIFETIME", "REDIS_URL", "CORS_ALLOWED_ORIGINS",
 	"CORS_ALLOW_CREDENTIALS", "SHUTDOWN_TIMEOUT", "LOG_LEVEL", "LOG_FILE",
@@ -54,6 +54,7 @@ func TestLoadPrecedenceAndDefaults(t *testing.T) {
 	assert.Equal(t, 200*time.Millisecond, c.Database.SlowThreshold)
 	assert.Equal(t, "release", c.HTTP.GinMode)
 	assert.Equal(t, 5*time.Second, c.HTTP.ReadHeaderTimeout)
+	assert.Equal(t, 5*time.Second, c.HTTP.CRUDTimeout)
 	assert.Equal(t, 30*time.Second, c.HTTP.WriteTimeout)
 	assert.Equal(t, "info", c.Log.Level)
 	assert.Equal(t, "service", c.MQTT.ClientID)
@@ -72,6 +73,7 @@ func TestLoadValidation(t *testing.T) {
 		{"log level", "DB_LOG_LEVEL", "debug"},
 		{"prefix", "HTTP_PREFIX", "api//v1"},
 		{"HTTP settings", "HTTP_MAX_HEADER_BYTES", "0"},
+		{"CRUD deadline", "HTTP_CRUD_TIMEOUT", "0s"},
 		{"application log level", "LOG_LEVEL", "fatal"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

@@ -17,7 +17,7 @@ func TestAdaptReadmeComponents(t *testing.T) {
 		for _, telemetry := range []string{"clickhouse", "tdengine", "none"} {
 			for _, redisMode := range []string{"none", "cache", "stream"} {
 				for _, mqtt := range []bool{false, true} {
-					for _, frontend := range []string{"none", "embed"} {
+					for _, frontend := range []string{"none", "embed", "ui-sdk"} {
 						opts := options{
 							module: "example.com/acme/device-service", name: "device-service",
 							database: database, telemetry: telemetry,
@@ -68,7 +68,7 @@ func checkReadmeComponents(t *testing.T, readme string, opts options) {
 	}
 	contains(false, "## 创建项目", "go run ./cmd/scaffold", "go-web-template", "-frontend=embed")
 	contains(false, "{{", "}}")
-	contains(true, "AGENTS.md", "docs/architecture.md", "Handler → Repository", "按需创建 Service", "config.example.yaml", "CONFIG_FILE", "HTTP_ADDR", "HTTP_WRITE_TIMEOUT", "LOG_FILE", "X-Request-ID", "/health", "/ready", "/version", "make test", "make build", "make release", "docker compose --profile app up -d --build")
+	contains(true, "AGENTS.md", "docs/architecture.md", "Handler → Repository", "按需创建 Service", "config.example.yaml", "CONFIG_FILE", "HTTP_ADDR", "HTTP_WRITE_TIMEOUT", "LOG_FILE", "X-Request-ID", "/health", "/ready", "/version", "make test", "make build", "make release", "make compose-build", "docker compose --profile app up -d --no-build")
 	contains(opts.database != "none", "DATABASE_DSN", "cmd/migrate", "MIGRATE_ON_START")
 	for _, database := range []string{"postgres", "mysql"} {
 		contains(opts.database == database, "migrations/"+database)
@@ -89,7 +89,10 @@ func checkReadmeComponents(t *testing.T, readme string, opts options) {
 	}
 	contains(opts.mqtt, "MQTT_URL", "integrations.MQTT.Subscribe", "platform/mqtt")
 	contains(opts.redisStream, "redisstream.New", "redisstream.WithRetry", "redisstream.Reject", "platform/redisstream", "device-events", "message.Values")
-	contains(opts.frontend == "embed", "internal/httpapi/frontend", "index.html")
+	contains(opts.frontend != "none", "internal/httpapi/frontend")
+	contains(opts.frontend == "embed", "`index.html`")
+	contains(opts.frontend == "ui-sdk", "## UI SDK 前端", "npm --prefix web run dev")
+	contains(true, "HTTP_SWAGGER_ENABLED", "/swagger/index.html", "/swagger/doc.json", "make swagger")
 	if opts.database == "none" && opts.telemetry == "none" && !opts.redis && !opts.mqtt {
 		contains(false, "docker compose up -d")
 	}

@@ -1,0 +1,28 @@
+name: Scaffold
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  generated:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [postgres, mysql-ui, none]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        if: matrix.project == 'mysql-ui'
+        with:
+          node-version: 24
+      - run: bash scripts/verify-scaffold.sh "$PROJECT"
+        env:
+          PROJECT: ${{ matrix.project }}

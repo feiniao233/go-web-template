@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"runtime/debug"
 	"strings"
@@ -13,6 +14,15 @@ import (
 	"go-web-template/internal/httpapi/response"
 	"go-web-template/internal/requestid"
 )
+
+func Deadline(timeout time.Duration) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
+		defer cancel()
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	}
+}
 
 func Request(logger *logrus.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {

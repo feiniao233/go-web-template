@@ -22,6 +22,7 @@ type readmeData struct {
 	MQTT           bool
 	RedisStream    bool
 	EmbedFrontend  bool
+	UISDKFrontend  bool
 	Components     []string
 	Services       []string
 	ConfigSections []string
@@ -32,6 +33,7 @@ func adaptReadme(root string, opts options) error {
 		Name: opts.name, Database: opts.database, Telemetry: opts.telemetry,
 		Redis: opts.redis, MQTT: opts.mqtt, RedisStream: opts.redisStream,
 		EmbedFrontend:  opts.frontend == "embed",
+		UISDKFrontend:  opts.frontend == "ui-sdk",
 		Components:     []string{"gin"},
 		ConfigSections: []string{"http"},
 	}
@@ -62,6 +64,9 @@ func adaptReadme(root string, opts options) error {
 	}
 	if data.EmbedFrontend {
 		data.Components = append(data.Components, "frontend-embed")
+	}
+	if data.UISDKFrontend {
+		data.Components = append(data.Components, "Vue 3 + UI SDK")
 	}
 	data.ConfigSections = append(data.ConfigSections, "cors", "log")
 

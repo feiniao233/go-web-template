@@ -4,7 +4,7 @@
 
 | 场景 | 调用路径 | 参考 |
 | --- | --- | --- |
-| 单资源 CRUD、分页读取，没有额外业务规则 | Handler → Repository | `internal/httpapi/note`、`internal/note/repository.go` |
+| 单资源 CRUD、分页读取，没有额外业务规则 | Handler → Repository | 使用业务数据库时生成的 Notes 示例 |
 | 权限策略、状态变更、跨资源协调、可复用业务规则 | Handler → Service → Repository/Adapter | 下方业务流程示例 |
 
 Note 示例的输入长度校验属于接口约束。若其他入口也需要相同约束，应提取为业务校验并从每个入口调用。不要为了目录整齐增加只有转发调用的 Service。
@@ -19,7 +19,7 @@ Note 示例的输入长度校验属于接口约束。若其他入口也需要相
 - Repository/持久化 Adapter 封装查询、事务和存储错误转换。复杂分析 SQL 放在所属业务 Adapter 的 `queries/*.sql`，不要放入 bootstrap。
 - Service 编排业务，不读取同包 Repository 的私有连接字段。业务模块复杂到难以审查时可拆独立持久化包；简单模块无需强制拆包或接口。
 - platform 封装连接、重连等基础设施，不反向引用业务、HTTP、storage、integration 或 bootstrap。
-- bootstrap 只组装具体依赖和生命周期。订阅回调的解析、分流、响应消息编码属于业务协议入口，例如 `internal/<业务名>/mqttingress`。
+- bootstrap 只组装具体依赖和生命周期，并通过 `httpapi.Dependencies.RegisterAPI` 注册业务路由。订阅回调的解析、分流、响应消息编码属于业务协议入口，例如 `internal/<业务名>/mqttingress`。
 
 列表查询使用明确的分页、时间范围和批量查询，不在循环中逐条补查关联数据。后台补偿和历史回填也需要分批、取消与检查点，不使用脱离应用生命周期的 `context.Background()`。
 
@@ -47,6 +47,6 @@ Note 示例的输入长度校验属于接口约束。若其他入口也需要相
 - 生产代码禁止 `AutoMigrate`，包括 Repository、平台适配器和命令入口；测试文件不受此限制。
 - Service 文件及声明 `*Service` 接收者的文件禁止导入 Gin、`net/http` 和本项目的 HTTP 入口包。HTTP 客户端调用封装在 Adapter，Service 传递业务值与标准 `context.Context`。
 - 新增的 `internal/<业务名>` 默认视为业务包，禁止反向导入 bootstrap、httpapi、storage、integration 及其子包。检查器的 `businessFile` 显式列出了现有公共设施包；新增公共设施需要审查后更新该列表。
-- 生产代码禁止 `context.TODO`，使用 `context.Background` 必须在紧邻前一行标明 `//arch:allow-background <具体原因>`。目前仅进程入口和有超时的关闭流程使用该例外。检查能识别 context 导入别名及函数值引用，并禁止 context 的点导入；不会证明任务一定响应取消，也不会验证例外理由是否合理。
+- 生产代码禁止 `context.TODO`，使用 `context.Background` 必须在紧邻前一行标明 `//arch:allow-background <具体原因>`。进程入口、有超时的关闭流程，以及未接收调用方 context 的同步迁移入口使用该例外。服务启动和迁移命令通过 `UpContext`、`DownContext`、`VersionContext` 传递调用方的 context。迁移等待业务池连接最多 30 秒，调用方更早的截止时间或取消会提前结束等待。借出的连接在操作结束后归还。执行中的 DDL 由迁移驱动管理。检查能识别 context 导入别名及函数值引用，并禁止 context 的点导入；不会证明任务一定响应取消，也不会验证例外理由是否合理。
 
 扫描覆盖仓库中的 Go 文件，包括 `cmd` 和迁移代码；跳过 `.git`、vendor、testdata、测试文件及会被生成器删除的 `cmd/scaffold`。规则仍基于语法，不能追踪任意包装函数、类型别名或所有间接访问；同名 `AutoMigrate` 方法也会被限制。

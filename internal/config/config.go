@@ -27,9 +27,11 @@ type Config struct {
 type HTTPConfig struct {
 	Addr              string        `mapstructure:"addr"`
 	Prefix            string        `mapstructure:"prefix"`
+	SwaggerEnabled    bool          `mapstructure:"swagger_enabled"`
 	ReadHeaderTimeout time.Duration `mapstructure:"read_header_timeout"`
 	ReadTimeout       time.Duration `mapstructure:"read_timeout"`
 	WriteTimeout      time.Duration `mapstructure:"write_timeout"`
+	CRUDTimeout       time.Duration `mapstructure:"crud_timeout"`
 	IdleTimeout       time.Duration `mapstructure:"idle_timeout"`
 	MaxHeaderBytes    int           `mapstructure:"max_header_bytes"`
 	GinMode           string        `mapstructure:"gin_mode"`
@@ -88,9 +90,11 @@ func Load(configFile string) (Config, error) {
 	}{
 		{"http.addr", "HTTP_ADDR", ":8080"},
 		{"http.prefix", "HTTP_PREFIX", "/api/v1"},
+		{"http.swagger_enabled", "HTTP_SWAGGER_ENABLED", false},
 		{"http.read_header_timeout", "HTTP_READ_HEADER_TIMEOUT", "5s"},
 		{"http.read_timeout", "HTTP_READ_TIMEOUT", "15s"},
 		{"http.write_timeout", "HTTP_WRITE_TIMEOUT", "30s"},
+		{"http.crud_timeout", "HTTP_CRUD_TIMEOUT", "5s"},
 		{"http.idle_timeout", "HTTP_IDLE_TIMEOUT", "60s"},
 		{"http.max_header_bytes", "HTTP_MAX_HEADER_BYTES", 1 << 20},
 		{"http.gin_mode", "GIN_MODE", "release"},
@@ -167,6 +171,9 @@ func (c *Config) validate() error {
 	}
 	if c.HTTP.ReadHeaderTimeout <= 0 || c.HTTP.ReadTimeout < 0 || c.HTTP.WriteTimeout < 0 || c.HTTP.IdleTimeout < 0 || c.HTTP.MaxHeaderBytes <= 0 {
 		return fmt.Errorf("HTTP server settings are invalid")
+	}
+	if c.HTTP.CRUDTimeout <= 0 {
+		return fmt.Errorf("HTTP_CRUD_TIMEOUT must be positive")
 	}
 	if c.Database.MaxOpenConns < 0 || c.Database.MaxIdleConns < 0 || (c.Database.MaxOpenConns > 0 && c.Database.MaxIdleConns > c.Database.MaxOpenConns) {
 		return fmt.Errorf("database pool settings are invalid")

@@ -2,3 +2,5 @@
 config.yaml
 /server
 /dist/
+/web/node_modules/
+/internal/httpapi/frontend/dist/app/

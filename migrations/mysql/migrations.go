@@ -1,66 +1,39 @@
 package mysql
 
 import (
+	"context"
 	"database/sql"
 	"embed"
-	"errors"
 
-	"github.com/golang-migrate/migrate/v4"
+	"github.com/golang-migrate/migrate/v4/database"
 	mysqldriver "github.com/golang-migrate/migrate/v4/database/mysql"
-	"github.com/golang-migrate/migrate/v4/source/iofs"
+
+	"go-web-template/migrations/internal/runner"
 )
 
 //go:embed *.sql
 var files embed.FS
 
-func Up(db *sql.DB) error {
-	migration, err := open(db)
-	if err != nil {
-		return err
-	}
-	err = migration.Up()
-	if errors.Is(err, migrate.ErrNoChange) {
-		return nil
-	}
-	return err
+var migrations = runner.Runner{
+	Name:  "mysql",
+	Files: files,
+	WithConnection: func(ctx context.Context, conn *sql.Conn) (database.Driver, error) {
+		return mysqldriver.WithConnection(ctx, conn, &mysqldriver.Config{})
+	},
 }
 
-func Down(db *sql.DB, steps int) error {
-	migration, err := open(db)
-	if err != nil {
-		return err
-	}
-	err = migration.Steps(-steps)
-	if errors.Is(err, migrate.ErrNoChange) {
-		return nil
-	}
-	return err
+func Up(db *sql.DB) error { return UpContext(runner.StandaloneContext(), db) }
+
+func Down(db *sql.DB, steps int) error { return DownContext(runner.StandaloneContext(), db, steps) }
+
+func Version(db *sql.DB) (uint, bool, error) { return VersionContext(runner.StandaloneContext(), db) }
+
+func UpContext(ctx context.Context, db *sql.DB) error { return migrations.Up(ctx, db) }
+
+func DownContext(ctx context.Context, db *sql.DB, steps int) error {
+	return migrations.Down(ctx, db, steps)
 }
 
-func Version(db *sql.DB) (uint, bool, error) {
-	migration, err := open(db)
-	if err != nil {
-		return 0, false, err
-	}
-	version, dirty, err := migration.Version()
-	if errors.Is(err, migrate.ErrNilVersion) {
-		return 0, false, nil
-	}
-	return version, dirty, err
-}
-
-func open(db *sql.DB) (*migrate.Migrate, error) {
-	source, err := iofs.New(files, ".")
-	if err != nil {
-		return nil, err
-	}
-	driver, err := mysqldriver.WithInstance(db, &mysqldriver.Config{})
-	if err != nil {
-		return nil, err
-	}
-	migration, err := migrate.NewWithInstance("iofs", source, "mysql", driver)
-	if err != nil {
-		return nil, err
-	}
-	return migration, nil
+func VersionContext(ctx context.Context, db *sql.DB) (uint, bool, error) {
+	return migrations.Version(ctx, db)
 }

@@ -15,7 +15,6 @@ import (
 	"go-web-template/internal/config"
 	"go-web-template/internal/httpapi"
 	"go-web-template/internal/integration"
-	"go-web-template/internal/note"
 	"go-web-template/internal/platform/logging"
 	"go-web-template/internal/storage"
 	"go-web-template/internal/worker"
@@ -36,7 +35,7 @@ type application struct {
 }
 
 func Run(ctx context.Context, options Options) (err error) {
-	app, err := newApplication(options)
+	app, err := newApplication(ctx, options)
 	if err != nil {
 		return err
 	}
@@ -69,7 +68,7 @@ func Run(ctx context.Context, options Options) (err error) {
 	return group.Wait()
 }
 
-func newApplication(options Options) (*application, error) {
+func newApplication(ctx context.Context, options Options) (*application, error) {
 	cfg, err := config.Load(options.ConfigFile)
 	if err != nil {
 		return nil, fmt.Errorf("load configuration: %w", err)
@@ -78,7 +77,7 @@ func newApplication(options Options) (*application, error) {
 	if err != nil {
 		return nil, err
 	}
-	stores, err := storage.Open(cfg, logger)
+	stores, err := storage.Open(ctx, cfg, logger)
 	if err != nil {
 		if loggerCloser != nil {
 			_ = loggerCloser.Close()
@@ -93,15 +92,17 @@ func newApplication(options Options) (*application, error) {
 		}
 		return nil, err
 	}
-	notes := note.NewRepository(stores.Primary.ORM())
-	readiness := append(stores.Checks(), integrations.Checks()...)
+	routes := httpapi.Dependencies{
+		Logger: logger, Readiness: append(stores.Checks(), integrations.Checks()...),
+		HTTPPrefix: cfg.HTTP.Prefix, GinMode: cfg.HTTP.GinMode,
+		SwaggerEnabled:     cfg.HTTP.SwaggerEnabled,
+		CRUDTimeout:        cfg.HTTP.CRUDTimeout,
+		CORSAllowedOrigins: cfg.CORS.AllowedOrigins, CORSAllowCredentials: cfg.CORS.AllowCredentials,
+	}
+	configureRoutes(&routes, stores, logger)
 	server := &http.Server{
-		Addr: cfg.HTTP.Addr,
-		Handler: httpapi.NewRouter(httpapi.Dependencies{
-			Logger: logger, Readiness: readiness, Notes: notes,
-			HTTPPrefix: cfg.HTTP.Prefix, GinMode: cfg.HTTP.GinMode,
-			CORSAllowedOrigins: cfg.CORS.AllowedOrigins, CORSAllowCredentials: cfg.CORS.AllowCredentials,
-		}),
+		Addr:              cfg.HTTP.Addr,
+		Handler:           httpapi.NewRouter(routes),
 		ReadHeaderTimeout: cfg.HTTP.ReadHeaderTimeout,
 		ReadTimeout:       cfg.HTTP.ReadTimeout,
 		WriteTimeout:      cfg.HTTP.WriteTimeout,
